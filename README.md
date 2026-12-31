@@ -9,7 +9,9 @@ Give a few words. Get a separate post for Facebook, Instagram, Threads, YouTube 
 
 ## Put your own copy online
 
-You need [Node.js 22 or newer](https://nodejs.org), Git and a free [Cloudflare](https://dash.cloudflare.com/sign-up) account. No card is needed.
+**In the browser, without a terminal: [docs/INSTALL.md](docs/INSTALL.md).** This is the easiest way.
+
+**With a terminal:** you need [Node.js 22 or newer](https://nodejs.org), Git and a free [Cloudflare](https://dash.cloudflare.com/sign-up) account. No card is needed.
 
 ```sh
 git clone https://github.com/chirag-12-mmax/post-approve.git
@@ -33,6 +35,7 @@ npm run setup
 
 | Guide | For whom |
 | --- | --- |
+| [docs/INSTALL.md](docs/INSTALL.md) | You: put it online in the browser and update with one click |
 | [docs/SETUP.md](docs/SETUP.md) | You: every step, every outside account, costs and problems |
 | `YOUR-ADDRESS/help` | The people who use your copy: connecting, posting, Claude and ChatGPT |
 | [docs/APP-REVIEW.md](docs/APP-REVIEW.md) | You, before other people connect their accounts |

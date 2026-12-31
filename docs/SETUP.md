@@ -39,6 +39,8 @@ Start with `simple`. You can change to `r2` later by running setup again, but no
 
 ## 2. Put it online
 
+**No terminal?** Use [INSTALL.md](INSTALL.md) and come back here for part 3. Otherwise:
+
 ```sh
 git clone https://github.com/chirag-12-mmax/post-approve.git
 cd post-approve
