@@ -17,6 +17,8 @@ if(is("d1 migrations"))end("applied");if(is("d1 execute"))end([{results:k.includ
 if(is("deploy")){const c=conf();s.vars=c.vars;s.conf=c;fs.writeFileSync(process.env.WRANGLER_OUTPUT_FILE_PATH,JSON.stringify({type:"deploy",targets:[c.routes?c.routes[0].pattern+" (custom domain)":"https://"+c.name+".asha.workers.dev"]})+"\\n");end("deployed")}
 if(is("secret list"))end(Object.keys(s.secrets).map((name)=>({name})));if(is("secret bulk")){Object.assign(s.secrets,JSON.parse(fs.readFileSync(0,"utf8")));end("ok")}
 end("unknown "+k,1);`;
+// Inside Cloudflare's build the real answers are in the environment. They must not reach these tests.
+for (const k of Object.keys(process.env)) if (/^(APP_|CLOUDFLARE_|CF_)/.test(k)) delete process.env[k];
 let dir;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "copy-"));
