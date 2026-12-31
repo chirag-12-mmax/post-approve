@@ -131,6 +131,13 @@ async function setup() {
   if (was === "r2" && m.storage === "simple" && m.r2Ready) stop("Files that are already in R2 would no longer be found, so this copy has to stay on r2.");
   save(m);
 
+  storage(m);
+  online(m);
+  if (!secrets().includes("GOOGLE_CLIENT_ID")) { say("\nPeople sign in with Google, so that comes first."); if (await yes("Set up Google now?")) await connect("google"); }
+  say("\nNext: npm run connect   adds Facebook, Instagram, Threads and LinkedIn\n      npm run doctor    shows what is ready and what is missing\n\nEvery step is explained in docs/SETUP.md");
+}
+// Finds this copy's database and storage by name, or creates them.
+function storage(m) {
   step("Creating the database and storage in your Cloudflare account");
   const dbs = () => jsonFrom(wrangler(["d1", "list", "--json"], cf(m))).find((d) => d.name === m.id)?.uuid;
   m.databaseId = dbs() ?? (wrangler(["d1", "create", m.id, "--update-config=false"], cf(m)), dbs()) ?? stop("The database was not created. Try again.");
@@ -141,6 +148,8 @@ async function setup() {
   catch (e) { if (/enable R2|10042|10136/i.test(e.message)) stop("R2 storage is not switched on yet. Open dash.cloudflare.com → Storage & databases → R2 → turn it on (free allowance; it asks for a card), then run: npm run setup. Or run it and choose \"simple\": that needs no card."); throw e; }
   if (m.storage === "r2") { m.r2Ready = true; save(m); }
 
+}
+function online(m) {
   const free = deploy(m);
   if (!m.url) {
     if (!free) stop("The app is online but its address was not reported. Open dash.cloudflare.com → Workers, copy the address, and put it in my-app.json as \"url\". Then run: npm run deploy");
@@ -149,10 +158,22 @@ async function setup() {
   // Made once and never replaced: it unlocks every connected account.
   if (!secrets().includes("TOKEN_KEY")) putSecrets({ TOKEN_KEY: randomBytes(32).toString("base64") });
   say(`\n✓ Online: ${m.url}`);
-  if (!secrets().includes("GOOGLE_CLIENT_ID")) { say("\nPeople sign in with Google, so that comes first."); if (await yes("Set up Google now?")) await connect("google"); }
-  say("\nNext: npm run connect   adds Facebook, Instagram, Threads and LinkedIn\n      npm run doctor    shows what is ready and what is missing\n\nEvery step is explained in docs/SETUP.md");
 }
 const cf = (m) => ({ okay: { env: m.accountId ? { CLOUDFLARE_ACCOUNT_ID: m.accountId } : {} } });
+
+// ---- npm run cloud ----
+// Runs inside Cloudflare's own build (Workers Builds), so no terminal is needed. The answers come from build variables.
+function cloud() {
+  const v = process.env, email = v.APP_EMAIL?.trim();
+  if (!email) stop("Add the build variable APP_EMAIL (your email). See docs/SETUP.md, part 2.");
+  const name = v.APP_NAME?.trim() || "PostApprove";
+  const m = { vars: v.APP_AI_MODEL ? { AI_MODEL: v.APP_AI_MODEL } : {}, name, id: v.APP_ID?.trim() || "post-approve", owner: v.APP_OWNER?.trim() || `the owner of ${name}`, email, join: v.APP_WHO?.trim() || email, storage: v.APP_STORAGE === "r2" ? "r2" : "simple" };
+  if (v.APP_DOMAIN?.trim()) { m.domain = v.APP_DOMAIN.trim().toLowerCase(); m.url = `https://${m.domain}`; }
+  const list = jsonFrom(wrangler(["whoami", "--json"], { okay: { error: /loggedIn/ } })).accounts ?? [];
+  m.accountId = v.CLOUDFLARE_ACCOUNT_ID || (list.length === 1 ? list[0].id : stop("Add the build variable CLOUDFLARE_ACCOUNT_ID."));
+  step("Checking the code"); run("npm", ["run", "check"]); run("npm", ["test"]);
+  storage(m); online(m);
+}
 
 // ---- npm run connect ----
 const SERVICES = {
@@ -228,5 +249,5 @@ const [cmd, ...args] = process.argv.slice(2);
 try {
   if (Number(process.versions.node.split(".")[0]) < 22) stop("Node.js 22 or newer is needed: https://nodejs.org");
   if (!existsSync(WRANGLER)) stop("Run this first: npm install");
-  await ({ setup, connect, deploy: putOnline, update, doctor, plan, local }[cmd] ?? (() => stop("Use one of: npm run setup, connect, deploy, update, doctor, plan")))(...args);
+  await ({ setup, cloud, connect, deploy: putOnline, update, doctor, plan, local }[cmd] ?? (() => stop("Use one of: npm run setup, cloud, connect, deploy, update, doctor, plan")))(...args);
 } catch (e) { if (!(e instanceof Stop)) throw e; console.error(`\n✗ ${e.message}`); process.exitCode = 1; }

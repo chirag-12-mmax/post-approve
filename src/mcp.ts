@@ -18,7 +18,7 @@ const view = (env: Env, p: FullPost) => ({
 
 // There is deliberately no publish or approve tool. An AI can be fooled by text it reads; the person's own click cannot.
 function build(env: Env, user: User, scope: string[], client: string) {
-  const server = new McpServer({ name: "post-approve", title: env.APP_NAME, version: "0.3.1" }, {
+  const server = new McpServer({ name: "post-approve", title: env.APP_NAME, version: "0.4.0" }, {
     instructions: `${env.APP_NAME} drafts social posts for the user's own connected accounts.
 The user may give only a word or two. That is enough: write complete posts yourself. Ask a question only when a missing fact would make the post wrong.
 1. Call list_accounts. It gives the accounts, how to write for each one, and what the user said about the business. If none is connected, send the user to ${env.APP_URL}/dashboard.

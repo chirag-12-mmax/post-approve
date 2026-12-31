@@ -26,6 +26,7 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 const state = () => JSON.parse(readFileSync(join(dir, "state.json"))), set = (s) => writeFileSync(join(dir, "state.json"), JSON.stringify(s));
 const app = (args, input = "") => { const r = spawnSync(process.execPath, [join(dir, "scripts/app.mjs"), ...args], { input, encoding: "utf8", env: { ...process.env, APP_WRANGLER: join(dir, "fake.cjs"), STATE: join(dir, "state.json") } }); return { ...r, all: r.stdout + r.stderr }; };
+const inCloud = (vars) => { writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { check: "node -e 0", test: vars.BAD ? "node -e 'process.exit(1)'" : "node -e 0" } })); const r = spawnSync(process.execPath, [join(dir, "scripts/app.mjs"), "cloud"], { input: "", encoding: "utf8", env: { ...process.env, APP_WRANGLER: join(dir, "fake.cjs"), STATE: join(dir, "state.json"), ...vars } }); return { ...r, all: r.stdout + r.stderr }; };
 const answers = (...a) => a.join("\n") + "\n";
 
 test("setup from nothing: storage, free address, key, Google; running it again changes nothing that matters", () => {
@@ -62,4 +63,11 @@ test("update brings new code, keeps your settings and your own code, and refuses
   const r = up(); assert.equal(r.status, 0, r.all); assert.match(r.stdout, /Better captions/); assert.equal(readFileSync(join(copy, "code.txt"), "utf8"), "two\n"); assert.ok(existsSync(join(copy, "mine.txt"))); assert.equal(state().vars.APP_URL, "https://shop.asha.workers.dev"); assert.equal(state().conf.d1_databases[0].database_id, "db-9");
   writeFileSync(join(copy, "code.txt"), "mine\n"); assert.match(up().stderr, /Commit them first/);
   git(copy, "commit", "-am", "mine"); writeFileSync(join(main, "code.txt"), "three\n"); git(main, "commit", "-am", "three"); assert.match(up().stderr, /Nothing was changed/); assert.equal(readFileSync(join(copy, "code.txt"), "utf8"), "mine\n");
+});
+test("cloud: Cloudflare's build sets everything up without questions, and the next push keeps the data and the key", () => {
+  assert.match(inCloud({}).stderr, /APP_EMAIL/); assert.equal(inCloud({ APP_EMAIL: "a@b.in", BAD: "1" }).status, 1); assert.equal(state().log.filter((x) => x.startsWith("deploy")).length, 0);
+  const r = inCloud({ APP_EMAIL: "a@b.in" }); assert.equal(r.status, 0, r.all); const s = state(), key = s.secrets.TOKEN_KEY; assert.ok(key); assert.ok(!r.all.includes(key));
+  assert.equal(s.vars.WHO_CAN_JOIN, "a@b.in"); assert.equal(s.vars.OPERATOR, "the owner of PostApprove"); assert.equal(s.vars.APP_URL, "https://post-approve.asha.workers.dev"); assert.deepEqual(s.conf.r2_buckets, []);
+  rmSync(join(dir, "my-app.json")); const n = inCloud({ APP_EMAIL: "a@b.in", APP_WHO: "everyone", APP_DOMAIN: "app.b.in", APP_OWNER: "B, Surat" }); assert.equal(n.status, 0, n.all); const t = state();
+  assert.equal(t.secrets.TOKEN_KEY, key); assert.equal(t.d1.length, 1); assert.equal(t.kv.length, 2); assert.equal(t.vars.APP_URL, "https://app.b.in"); assert.equal(t.vars.WHO_CAN_JOIN, "everyone"); assert.equal(t.vars.OPERATOR, "B, Surat");
 });
