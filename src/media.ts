@@ -1,7 +1,8 @@
 import type { Env, Media } from "./env";
 import { id, now, UserError } from "./lib/util";
+import { getFile, maxVideo, putFile } from "./store";
 
-const MB = 1024 * 1024, LIMIT = { image: 8 * MB, video: 95 * MB };
+const MB = 1024 * 1024, MAX_IMAGE = 8 * MB;
 const EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif", "video/mp4": "mp4", "video/quicktime": "mov" };
 // The type is read from the file's first bytes. The name and the header can be wrong.
 export function sniff(b: Uint8Array): string | null {
@@ -15,7 +16,7 @@ export function sniff(b: Uint8Array): string | null {
 }
 export async function saveMedia(env: Env, userId: string, body: ReadableStream | null, length: number): Promise<Media> {
   if (!body || !(length > 0)) throw new UserError("The file is empty, or its size is not known.");
-  if (length > LIMIT.video) throw new UserError("The file is too large. Videos can have 95 MB, pictures 8 MB.", 413);
+  if (length > maxVideo(env)) throw new UserError(`The file is too large. Videos can have ${maxVideo(env) / MB} MB, pictures 8 MB.`, 413);
   const reader = body.getReader(), first: Uint8Array[] = [];
   let got = 0;
   while (got < 16) { const { done, value } = await reader.read(); if (done) break; first.push(value); got += value.length; }
@@ -23,15 +24,16 @@ export async function saveMedia(env: Env, userId: string, body: ReadableStream |
   first.reduce((at, c) => (head.set(c, at), at + c.length), 0);
   const mime = sniff(head), kind = mime?.startsWith("image/") ? "image" : "video";
   if (!mime) { await reader.cancel(); throw new UserError("Use a JPEG, PNG, WebP or GIF picture, or an MP4 or MOV video."); }
-  if (length > LIMIT[kind]) { await reader.cancel(); throw new UserError("Pictures can have at most 8 MB.", 413); }
+  if (kind === "image" && length > MAX_IMAGE) { await reader.cancel(); throw new UserError("Pictures can have at most 8 MB.", 413); }
   const mediaId = id(), key = `${mediaId}.${EXT[mime]}`, sized = new FixedLengthStream(length);
   const copy = (async () => {
     const w = sized.writable.getWriter();
     try { await w.write(head); for (;;) { const { done, value } = await reader.read(); if (done) break; await w.write(value); } await w.close(); }
     catch (e) { await w.abort(e).catch(() => {}); throw e; }
   })();
-  const [put, sent] = await Promise.allSettled([env.MEDIA.put(key, sized.readable, { httpMetadata: { contentType: mime } }), copy]);
-  if (put.status === "rejected" || sent.status === "rejected") throw new UserError("The file did not arrive complete. Try again.");
+  const [put, sent] = await Promise.allSettled([putFile(env, key, sized.readable, mime), copy]);
+  if (put.status === "rejected") console.error("saving a file failed", put.reason);
+  if (put.status === "rejected" || sent.status === "rejected") throw new UserError("The file could not be saved. Try again. If it keeps failing, the storage may be full.");
   const m: Media = { id: mediaId, user_id: userId, kind, mime, size: length, key, created_at: now() };
   await env.DB.prepare("INSERT INTO media(id,user_id,kind,mime,size,key,created_at) VALUES(?,?,?,?,?,?,?)").bind(m.id, m.user_id, m.kind, m.mime, m.size, m.key, m.created_at).run();
   return m;
@@ -55,7 +57,7 @@ export async function importMedia(env: Env, userId: string, raw: string): Promis
     if (length > 0 && !r.headers.get("content-encoding")) return saveMedia(env, userId, r.body, length);
     // No size given: read it, but never more than a picture's limit.
     const parts: Uint8Array[] = []; let n = 0;
-    for await (const c of r.body as unknown as AsyncIterable<Uint8Array>) { n += c.length; if (n > LIMIT.image) throw new UserError("The file is too large, or its server does not say its size.", 413); parts.push(c); }
+    for await (const c of r.body as unknown as AsyncIterable<Uint8Array>) { n += c.length; if (n > MAX_IMAGE) throw new UserError("The file is too large, or its server does not say its size.", 413); parts.push(c); }
     return saveMedia(env, userId, new Blob(parts).stream(), n);
   }
   throw new UserError("The picture or video address redirects too many times.");
@@ -64,17 +66,11 @@ export async function importMedia(env: Env, userId: string, raw: string): Promis
 // Networks fetch media from here. The name is a random UUID, so an address cannot be guessed.
 export async function serveMedia(env: Env, key: string, req: Request): Promise<Response> {
   if (!/^[0-9a-f-]{36}\.[a-z0-9]{3,4}$/.test(key)) return new Response("Not found", { status: 404 });
-  const wants = /^bytes=\d*-\d*$/.test(req.headers.get("range") ?? "");
-  let o: R2ObjectBody | null;
-  try { o = await env.MEDIA.get(key, wants ? { range: req.headers } : {}); } catch { return new Response(null, { status: 416 }); }
+  const range = req.headers.get("range"), wants = /^bytes=(\d+-\d*|-\d+)$/.test(range ?? "");
+  let o;
+  try { o = await getFile(env, key, wants ? range : null); } catch (e) { if (e instanceof RangeError) return new Response(null, { status: 416 }); throw e; }
   if (!o) return new Response("Not found", { status: 404 });
-  const h = new Headers({ "content-type": o.httpMetadata?.contentType ?? "application/octet-stream", "accept-ranges": "bytes", "cache-control": "public, max-age=3600", "x-content-type-options": "nosniff", "x-robots-tag": "noindex", "content-security-policy": "default-src 'none'; sandbox" });
-  const r = o.range as { offset?: number; length?: number; suffix?: number } | undefined;
-  if (wants && r) {
-    const start = r.suffix !== undefined ? Math.max(0, o.size - r.suffix) : r.offset ?? 0, len = r.suffix !== undefined ? o.size - start : r.length ?? o.size - start;
-    h.set("content-range", `bytes ${start}-${start + len - 1}/${o.size}`); h.set("content-length", String(len));
-    return new Response(o.body, { status: 206, headers: h });
-  }
-  h.set("content-length", String(o.size));
-  return new Response(o.body, { headers: h });
+  const h = new Headers({ "content-type": o.type, "content-length": String(o.length), "accept-ranges": "bytes", "cache-control": "public, max-age=3600", "x-content-type-options": "nosniff", "x-robots-tag": "noindex", "content-security-policy": "default-src 'none'; sandbox" });
+  if (wants) h.set("content-range", `bytes ${o.start}-${o.start + o.length - 1}/${o.size}`);
+  return new Response(o.body, { status: wants ? 206 : 200, headers: h });
 }

@@ -11,13 +11,22 @@ The shortest way: do parts 1, 2, 3 and one network. Add the others later.
 | | For | Cost |
 | --- | --- | --- |
 | A computer with [Node.js 22 or newer](https://nodejs.org) and [Git](https://git-scm.com/downloads) | Running the setup | Free |
-| A [Cloudflare account](https://dash.cloudflare.com/sign-up) with **R2** switched on | The website, database and pictures | Free to start. R2 asks for a card and charges only above the free amount |
+| A [Cloudflare account](https://dash.cloudflare.com/sign-up) | The website, database and pictures | Free, no card needed |
 | A Google account | Sign-in, and YouTube | Free |
 | A Facebook account and a [Meta business portfolio](https://business.facebook.com) | Facebook, Instagram, Threads | Free |
 | A LinkedIn profile and a LinkedIn Page (you can create one while making the app) | LinkedIn | Free |
 | Your own domain, already in Cloudflare | Needed when other people will use it; optional for yourself | Yearly price of the domain |
 
-**Switch R2 on now:** Cloudflare dashboard → Storage & databases → R2 → Overview → complete the checkout.
+**Pictures and videos: choose one way.** Setup asks for it.
+
+| | `simple` | `r2` |
+| --- | --- | --- |
+| Card needed | No | Yes. You pay only above the free amount |
+| Largest video | 25 MB | 95 MB |
+| Space | 1 GB. Files of finished posts are removed after 30 days; your posts on the networks keep them | 10 GB free |
+| Uploads | Up to 1,000 a day, shared with sign-ins | Far more |
+
+Start with `simple`. You can change to `r2` later by running setup again, but not back. For `r2`, first open the Cloudflare dashboard → Storage & databases → R2 → Overview and complete the checkout.
 
 **Check Node.js:** open Terminal (Mac) or PowerShell (Windows) and type `node -v`. It must show v22 or higher.
 
@@ -47,6 +56,7 @@ A browser window opens for Cloudflare. Then answer the questions. Press Enter to
 | Legal name and city | Shown on the privacy page. Google and Meta read it |
 | Contact email | Shown to visitors |
 | Who may sign in | Your email, several emails with commas, or `everyone` |
+| Pictures and videos | `simple` (no card) or `r2` |
 
 At the end you see **✓ Online** and your address. If Cloudflare asks you to choose a workers.dev name the first time, choose any; it is shared by all your apps.
 
@@ -176,7 +186,8 @@ It gets the newest version, tests it, prepares the database and puts it online. 
 | Service | Free | Above that |
 | --- | --- | --- |
 | Cloudflare Workers | Enough to start | Paid plan from $5 a month |
-| R2 storage | 10 GB a month | About $0.02 per GB |
+| Pictures, `simple` way | 1 GB | Paid Workers plan |
+| Pictures, `r2` way | 10 GB a month | About $0.02 per GB |
 | Built-in writer (Workers AI) | 10,000 units a day for your whole copy. By our estimate about 100 posts | Needs the paid plan, then $0.011 per 1,000 units |
 | Google, Meta, LinkedIn | Free | |
 
@@ -187,7 +198,8 @@ See the current prices: [Workers](https://developers.cloudflare.com/workers/plat
 | You see | Do this |
 | --- | --- |
 | `command not found: node` or `git` | Install it (part 1), then open a new terminal window |
-| R2 storage is not switched on | Part 1, then `npm run setup` again. It continues where it stopped |
+| R2 storage is not switched on | Switch it on (part 1), or run `npm run setup` again and choose `simple` |
+| "The file could not be saved" | Try again. With `simple`, the 1 GB or the daily amount may be used up: wait a day or change to `r2` |
 | `redirect_uri_mismatch`, "URL blocked", "Invalid redirect" | Run `npm run connect`, choose the service and copy the address again, letter by letter. No slash at the end |
 | Google: "access blocked" or "app is being tested" | Add your account as a test user, or press Publish app (part 3) |
 | YouTube stops after a week | The Google app is still in Testing. Publish it (part 3) |

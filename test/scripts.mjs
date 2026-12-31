@@ -29,23 +29,23 @@ const app = (args, input = "") => { const r = spawnSync(process.execPath, [join(
 const answers = (...a) => a.join("\n") + "\n";
 
 test("setup from nothing: storage, free address, key, Google; running it again changes nothing that matters", () => {
-  const r = app(["setup"], answers("Asha Posts", "", "free", "Asha Patel, Rajkot", "asha@x.in", "", "y", "google-id-1", "google-secret-1"));
+  const r = app(["setup"], answers("Asha Posts", "", "free", "Asha Patel, Rajkot", "asha@x.in", "", "", "y", "google-id-1", "google-secret-1"));
   assert.equal(r.status, 0, r.all); const s = state(), key = s.secrets.TOKEN_KEY;
   assert.equal(Buffer.from(key, "base64").length, 32); assert.equal(s.secrets.GOOGLE_CLIENT_SECRET, "google-secret-1");
   assert.equal(s.vars.APP_URL, "https://asha-posts.asha.workers.dev"); assert.equal(s.vars.WHO_CAN_JOIN, "asha@x.in"); assert.equal(s.vars.OPERATOR, "Asha Patel, Rajkot");
   assert.equal(s.conf.d1_databases[0].database_id, "db-0"); assert.equal(s.conf.ai.binding, "AI"); assert.equal(s.conf.account_id, "acc1");
   assert.match(r.stdout, /asha-posts\.asha\.workers\.dev\/connect\/youtube\/callback/); assert.ok(!r.all.includes("google-secret-1")); assert.ok(!r.all.includes(key)); assert.ok(!readFileSync(join(dir, "my-app.json"), "utf8").includes("secret-1"));
-  const again = app(["setup"], answers("", "", "", "", "everyone")); assert.equal(again.status, 0, again.all); const t = state();
-  assert.equal(t.secrets.TOKEN_KEY, key); assert.equal(t.d1.length, 1); assert.equal(t.kv.length, 1); assert.equal(t.vars.WHO_CAN_JOIN, "everyone"); assert.equal(t.vars.APP_URL, s.vars.APP_URL);
+  const again = app(["setup"], answers("", "", "", "", "everyone", "")); assert.equal(again.status, 0, again.all); const t = state();
+  assert.equal(t.secrets.TOKEN_KEY, key); assert.equal(t.d1.length, 1); assert.equal(t.kv.length, 2); assert.deepEqual(t.conf.r2_buckets, []); assert.equal(t.r2, undefined); assert.equal(t.conf.kv_namespaces.length, 2); assert.equal(t.vars.WHO_CAN_JOIN, "everyone"); assert.equal(t.vars.APP_URL, s.vars.APP_URL);
   // A new computer without my-app.json finds the same database.
-  rmSync(join(dir, "my-app.json")); const moved = app(["setup"], answers("Asha Posts", "", "free", "Asha", "asha@x.in", "")); assert.equal(moved.status, 0, moved.all); assert.equal(state().d1.length, 1); assert.equal(state().secrets.TOKEN_KEY, key);
+  rmSync(join(dir, "my-app.json")); const moved = app(["setup"], answers("Asha Posts", "", "free", "Asha", "asha@x.in", "", "")); assert.equal(moved.status, 0, moved.all); assert.equal(state().d1.length, 1); assert.equal(state().secrets.TOKEN_KEY, key);
 });
 test("setup with an own domain, wrong answers, and storage that is switched off", () => {
-  set({ ...state(), noR2: true }); const first = app(["setup"], answers("Shop", "", "https://bad/", "app.shop.in", "Shop", "not-an-email", "a@b.in", "everyone")); assert.equal(first.status, 1); assert.match(first.stderr, /R2 storage is not switched on/); assert.equal(first.stdout.match(/not an email/g).length, 1);
-  set({ ...state(), noR2: false }); const r = app(["setup"], answers("", "", "", "", "", "n")); assert.equal(r.status, 0, r.all); assert.equal(state().vars.APP_URL, "https://app.shop.in"); assert.deepEqual(state().conf.routes, [{ pattern: "app.shop.in", custom_domain: true }]); assert.equal(state().log.filter((x) => x.startsWith("deploy")).length, 1);
+  set({ ...state(), noR2: true }); const first = app(["setup"], answers("Shop", "", "https://bad/", "app.shop.in", "Shop", "not-an-email", "a@b.in", "everyone", "r2")); assert.equal(first.status, 1); assert.match(first.stderr, /R2 storage is not switched on/); assert.equal(first.stdout.match(/not an email/g).length, 1);
+  set({ ...state(), noR2: false }); const r = app(["setup"], answers("", "", "", "", "", "", "n")); assert.equal(r.status, 0, r.all); assert.equal(state().vars.APP_URL, "https://app.shop.in"); assert.deepEqual(state().conf.routes, [{ pattern: "app.shop.in", custom_domain: true }]); assert.equal(state().r2, "shop-media"); assert.equal(state().conf.r2_buckets.length, 1); assert.match(app(["setup"], answers("", "", "", "", "", "simple")).stderr, /has to stay on r2/); assert.equal(state().log.filter((x) => x.startsWith("deploy")).length, 1);
 });
 test("connect, plan and doctor", () => {
-  assert.match(app(["connect"]).stderr, /not set up yet/); app(["setup"], answers("Shop", "", "free", "Shop", "a@b.in", "everyone", "n"));
+  assert.match(app(["connect"]).stderr, /not set up yet/); app(["setup"], answers("Shop", "", "free", "Shop", "a@b.in", "everyone", "", "n"));
   const r = app(["connect", "instagram"], answers("ig-id-123", "ig-secret-1", "ig-config-1")); assert.equal(state().secrets.INSTAGRAM_CONFIG_ID, "ig-config-1"); assert.equal(r.status, 0, r.all); assert.equal(state().secrets.INSTAGRAM_CLIENT_ID, "ig-id-123"); assert.match(r.stdout, /\/meta\/data-deletion/);
   assert.match(app(["plan", "asha@x.in", "pro"]).stdout, /now on the pro plan/); assert.match(app(["plan", "x'; DROP TABLE users;--@a.in", "pro"]).stderr, /Write it like this/);
   set({ ...state(), accounts: [{ id: "other", name: "Other" }] }); assert.match(app(["connect", "threads"]).stderr, /different Cloudflare account/);

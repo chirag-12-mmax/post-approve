@@ -12,6 +12,7 @@ import { approveTarget, checkQuota, cleanLink, createPost, editTarget, getPost, 
 import { advance } from "./publisher";
 import { checkCsrf, createState, endSession, readSession, safeNext, startSession, useState, type App } from "./session";
 import { help } from "./help";
+import { deleteFiles } from "./store";
 import * as v from "./views";
 import { write } from "./writing";
 
@@ -174,7 +175,7 @@ web.post("/settings/delete", async (c) => {
   if (one(f.email).trim().toLowerCase() !== user.email.toLowerCase()) throw new UserError("The email does not match. Nothing was deleted.");
   for (;;) { const g = await c.env.OAUTH_PROVIDER.listUserGrants(user.id); if (!g.items.length) break; for (const x of g.items) await c.env.OAUTH_PROVIDER.revokeGrant(x.id, user.id); if (!g.cursor) break; }
   const files = (await c.env.DB.prepare("SELECT key FROM media WHERE user_id=?").bind(user.id).all<{ key: string }>()).results.map((m) => m.key);
-  for (let i = 0; i < files.length; i += 1000) await c.env.MEDIA.delete(files.slice(i, i + 1000));
+  await deleteFiles(c.env, files);
   const del = (sql: string) => c.env.DB.prepare(sql).bind(user.id);
   await c.env.DB.batch([del("DELETE FROM targets WHERE user_id=?"), del("DELETE FROM posts WHERE user_id=?"), del("DELETE FROM media WHERE user_id=?"), del("DELETE FROM accounts WHERE user_id=?"), del("DELETE FROM sessions WHERE user_id=?"), del("DELETE FROM audit WHERE user_id=?"), del("DELETE FROM users WHERE id=?")]);
   await endSession(c);

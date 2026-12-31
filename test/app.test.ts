@@ -2,11 +2,12 @@ import { beforeEach, afterEach, expect, test, vi } from "vitest";
 import { fit, countTags } from "../src/writing";
 import { AiApp, APP, CLAUDE, cron, env, fakeInternet, hit, JPG, json, migrate, net, Person, PNG } from "./helpers";
 
+const R2 = env.MEDIA!;
 const ALL = ["facebook", "instagram", "threads", "youtube", "linkedin"];
 beforeEach(async () => {
   await migrate();
   await env.DB.batch(["targets", "posts", "media", "accounts", "sessions", "oauth_states", "audit", "users"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
-  const old = (await env.MEDIA.list()).objects.map((o) => o.key); if (old.length) await env.MEDIA.delete(old);
+  env.MEDIA = R2; const old = (await R2.list()).objects.map((o) => o.key); if (old.length) await R2.delete(old); for (const k of (await env.MEDIA_KV.list()).keys) await env.MEDIA_KV.delete(k.name);
   fakeInternet();
 });
 afterEach(() => { vi.restoreAllMocks(); });
@@ -138,7 +139,7 @@ test("plan limits, Meta data deletion and account deletion", async () => {
   const del = (signed_request: string) => hit("/meta/data-deletion", { method: "POST", body: new URLSearchParams({ signed_request }) }); expect((await del(await sign({ user_id: "fbu1" }, "wrong"))).status).toBe(400); expect((await env.DB.prepare("SELECT COUNT(*) n FROM accounts").first<any>()).n).toBe(2);
   expect(await (await del(await sign({ user_id: "fbu1" }, "FACEBOOK-secret"))).json()).toHaveProperty("confirmation_code"); expect((await ai.tool("list_accounts")).accounts.map((a: any) => a.network)).toEqual(["threads"]);
   await draft(ai, { media_url: "https://cdn.example.com/a.jpg" }); expect((await p.post("/settings/delete", { email: "nope@example.com" })).status).toBe(400); expect((await p.post("/settings/delete", { email: "asha@example.com" })).status).toBe(200);
-  for (const t of ["users", "accounts", "posts", "targets", "media", "sessions"]) expect(await env.DB.prepare(`SELECT COUNT(*) n FROM ${t}`).first()).toEqual({ n: 0 }); expect((await env.MEDIA.list()).objects).toHaveLength(0); expect((await ai.rpc("tools/list")).status).toBe(401);
+  for (const t of ["users", "accounts", "posts", "targets", "media", "sessions"]) expect(await env.DB.prepare(`SELECT COUNT(*) n FROM ${t}`).first()).toEqual({ n: 0 }); expect((await R2.list()).objects).toHaveLength(0); expect((await ai.rpc("tools/list")).status).toBe(401);
 });
 
 // ---- The built-in writer ----
@@ -193,4 +194,17 @@ test("Instagram: the login configuration is used, every ticked account is saved,
 });
 test("the help page is open to everyone and shows this copy's own address", async () => {
   const h = await (await hit("/help")).text(); for (const w of [`${APP}/mcp`, "Instagram", "professional", "Post it later"]) expect(h).toContain(w);
+});
+
+test("without R2: files are kept in KV, served in parts, posted, limited to 25 MB and cleaned up", async () => {
+  delete env.MEDIA; const { p, ai } = await ready(["facebook", "linkedin"]), post = await draft(ai, { media_url: "https://cdn.example.com/a.jpg" }), { key } = (await env.DB.prepare("SELECT key FROM media").first<any>());
+  const whole = await hit(`/m/${key}`); expect(whole.headers.get("content-type")).toBe("image/jpeg"); expect(new Uint8Array(await whole.arrayBuffer())).toEqual(JPG);
+  for (const [range, from, to] of [["bytes=0-2", 0, 3], ["bytes=40-", 40, 44], ["bytes=-4", 40, 44], ["bytes=2-999", 2, 44]] as const) { const r = await hit(`/m/${key}`, { headers: { range } }); expect(r.status).toBe(206); expect(new Uint8Array(await r.arrayBuffer())).toEqual(JPG.slice(from, to)); expect(r.headers.get("content-range")).toBe(`bytes ${from}-${to - 1}/44`); }
+  expect((await hit(`/m/${key}`, { headers: { range: "bytes=99-" } })).status).toBe(416);
+  const [t, li] = await p.targets(post.post_id), big = await p.go(`/posts/${t.post_id}/${t.id}/media`, { method: "PUT", body: JPG, headers: { "x-csrf": await p.csrf(), "content-length": String(26 * 1048576), accept: "application/json" } }); expect(big.status).toBe(413); expect(((await big.json()) as any).error).toContain("25 MB"); expect(await (await hit("/help")).text()).toContain("up to 25 MB");
+  await p.approve(t); await p.approve(li); expect((await p.targets(post.post_id)).map((x: any) => x.status)).toEqual(["published", "published"]);
+  const hour = Date.UTC(2027, 0, 1, 3, 7), files = async () => (await env.MEDIA_KV.list()).keys.length, age = (d: number) => env.DB.batch([env.DB.prepare("UPDATE media SET created_at=?").bind(Date.now() - d * 86400_000), env.DB.prepare("UPDATE targets SET updated_at=?").bind(Date.now() - d * 86400_000)]);
+  await age(20); await cron(hour); expect(await files()).toBe(1); await age(31); await env.DB.prepare("UPDATE targets SET status='draft' WHERE id=?").bind(li.id).run(); await cron(hour); expect(await files()).toBe(1);
+  await env.DB.prepare("UPDATE targets SET status='rejected'").run(); await cron(hour); expect(await files()).toBe(0); expect((await p.go(`/posts/${post.post_id}`)).status).toBe(200);
+  const again = await draft(ai, { media_url: "https://cdn.example.com/a.jpg" }), k2 = (await env.DB.prepare("SELECT key FROM media").first<any>()).key; env.MEDIA = R2; expect((await hit(`/m/${k2}`)).status).toBe(200); expect(again.posts).toHaveLength(2);
 });

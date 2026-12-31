@@ -3,6 +3,7 @@ import { freshToken, needsReconnect } from "./accounts";
 import { audit, now } from "./lib/util";
 import { NETWORKS } from "./networks";
 import { ApiError } from "./networks/types";
+import { getFile } from "./store";
 
 const LEASE = 10 * 60_000, MAX_TRIES = 5, MAX_POLLS = 80;
 
@@ -33,7 +34,7 @@ async function once(env: Env, targetId: string): Promise<number | null> {
     delete step.final;
     const out = await n.publish({
       env, remoteId: a.remote_id, token: await freshToken(env, a), title: t.title, text: t.text, link: post.link, step,
-      media: m && { kind: m.kind, mime: m.mime, size: m.size, url: `${env.APP_URL}/m/${m.key}`, body: async () => { const o = await env.MEDIA.get(m.key); if (!o) throw new ApiError("The picture or video is missing.", "rejected"); return o.body; } },
+      media: m && { kind: m.kind, mime: m.mime, size: m.size, url: `${env.APP_URL}/m/${m.key}`, body: async () => { const o = await getFile(env, m.key); if (!o) throw new ApiError("The picture or video is missing.", "rejected"); return o.body instanceof ArrayBuffer ? new Response(o.body).body! : o.body; } },
       // Written down before the request leaves, so a crash right after it is seen as "unknown", never as "try again".
       final: async () => { await env.DB.prepare("UPDATE targets SET step=? WHERE id=?").bind(JSON.stringify({ ...step, final: "1" }), t.id).run(); finalStarted = true; },
     });

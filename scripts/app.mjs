@@ -63,7 +63,7 @@ function writeConfig(m) {
   const c = { ...base, name: m.id, account_id: m.accountId, ai: { binding: "AI" },
     vars: { ...base.vars, APP_URL: m.url || PLACEHOLDER, APP_NAME: m.name, OPERATOR: m.owner, SUPPORT_EMAIL: m.email, WHO_CAN_JOIN: m.join, ...m.vars },
     d1_databases: [{ binding: "DB", database_name: m.id, database_id: m.databaseId, migrations_dir: "migrations" }],
-    kv_namespaces: [{ binding: "OAUTH_KV", id: m.kvId }], r2_buckets: [{ binding: "MEDIA", bucket_name: `${m.id}-media` }] };
+    kv_namespaces: [{ binding: "OAUTH_KV", id: m.kvId }, { binding: "MEDIA_KV", id: m.mediaKvId }], r2_buckets: m.storage === "r2" ? [{ binding: "MEDIA", bucket_name: `${m.id}-media` }] : [] };
   if (m.domain) { c.routes = [{ pattern: m.domain, custom_domain: true }]; c.workers_dev = false; }
   writeFileSync(CONFIG, `// Made by scripts/app.mjs from wrangler.jsonc and my-app.json. Do not edit: change those instead.\n${JSON.stringify(c, null, 2)}\n`);
 }
@@ -126,16 +126,20 @@ async function setup() {
   const isEmail = (v) => (/^[^\s@,]+@[^\s@,]+\.[^\s@,]+$/.test(v) ? "" : "That is not an email address.");
   m.email = await ask("Contact email (shown to visitors)", { def: m.email, check: isEmail });
   m.join = await ask("Who may sign in? \"everyone\", or Google emails separated by commas", { def: m.join ?? m.email, check: (v) => (v === "everyone" ? "" : v.split(",").map((x) => isEmail(x.trim())).find(Boolean) ?? "") });
+  say("  Pictures and videos can be kept in two ways:\n    simple  free, no card. Videos up to 25 MB; pictures of finished posts are removed here after 30 days\n    r2      videos up to 95 MB and 10 GB free, but Cloudflare asks for a card");
+  const was = m.storage; m.storage = await ask("Which one, \"simple\" or \"r2\"", { def: m.storage ?? "simple", check: (v) => (["simple", "r2"].includes(v) ? "" : "Write simple or r2.") });
+  if (was === "r2" && m.storage === "simple" && m.r2Ready) stop("Files that are already in R2 would no longer be found, so this copy has to stay on r2.");
   save(m);
 
   step("Creating the database and storage in your Cloudflare account");
   const dbs = () => jsonFrom(wrangler(["d1", "list", "--json"], cf(m))).find((d) => d.name === m.id)?.uuid;
   m.databaseId = dbs() ?? (wrangler(["d1", "create", m.id, "--update-config=false"], cf(m)), dbs()) ?? stop("The database was not created. Try again.");
-  const kvs = () => jsonFrom(wrangler(["kv", "namespace", "list"], cf(m))).find((k) => k.title === `${m.id}-oauth`)?.id;
-  m.kvId = kvs() ?? (wrangler(["kv", "namespace", "create", `${m.id}-oauth`, "--update-config=false"], cf(m)), kvs()) ?? stop("The key store was not created. Try again.");
+  const kv = (name) => { const find = () => jsonFrom(wrangler(["kv", "namespace", "list"], cf(m))).find((k) => k.title === name)?.id; return find() ?? (wrangler(["kv", "namespace", "create", name, "--update-config=false"], cf(m)), find()) ?? stop("The storage was not created. Try again."); };
+  m.kvId = kv(`${m.id}-oauth`); m.mediaKvId = kv(`${m.id}-files`);
   save(m);
-  try { wrangler(["r2", "bucket", "create", `${m.id}-media`, "--update-config=false"], { okay: { ...cf(m).okay, error: /already (exists|own)|10004/i } }); }
-  catch (e) { if (/enable R2|10042|10136/i.test(e.message)) stop("R2 storage is not switched on yet. Open dash.cloudflare.com → Storage & databases → R2 → turn it on (free allowance; it asks for a card), then run: npm run setup"); throw e; }
+  if (m.storage === "r2") try { wrangler(["r2", "bucket", "create", `${m.id}-media`, "--update-config=false"], { okay: { ...cf(m).okay, error: /already (exists|own)|10004/i } }); }
+  catch (e) { if (/enable R2|10042|10136/i.test(e.message)) stop("R2 storage is not switched on yet. Open dash.cloudflare.com → Storage & databases → R2 → turn it on (free allowance; it asks for a card), then run: npm run setup. Or run it and choose \"simple\": that needs no card."); throw e; }
+  if (m.storage === "r2") { m.r2Ready = true; save(m); }
 
   const free = deploy(m);
   if (!m.url) {

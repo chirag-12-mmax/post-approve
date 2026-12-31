@@ -1,6 +1,6 @@
 {
   "name": "post-approve",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "description": "Give a few words, get a post for every connected social account, approve each one before it goes out.",

@@ -9,7 +9,7 @@ Give a few words. Get a separate post for Facebook, Instagram, Threads, YouTube 
 
 ## Put your own copy online
 
-You need [Node.js 22 or newer](https://nodejs.org), Git and a free [Cloudflare](https://dash.cloudflare.com/sign-up) account with R2 switched on.
+You need [Node.js 22 or newer](https://nodejs.org), Git and a free [Cloudflare](https://dash.cloudflare.com/sign-up) account. No card is needed.
 
 ```sh
 git clone https://github.com/chirag-12-mmax/post-approve.git

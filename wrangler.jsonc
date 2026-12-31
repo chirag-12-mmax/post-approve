@@ -28,6 +28,7 @@
   },
   // `npm run setup` creates these in your Cloudflare account.
   "d1_databases": [{ "binding": "DB", "database_name": "post-approve", "migrations_dir": "migrations" }],
-  "kv_namespaces": [{ "binding": "OAUTH_KV" }],
+  "kv_namespaces": [{ "binding": "OAUTH_KV" }, { "binding": "MEDIA_KV" }],
+  // Used only when you choose "r2" in setup.
   "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "post-approve-media" }]
 }

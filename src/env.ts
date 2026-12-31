@@ -3,7 +3,9 @@ import type { OAuthHelpers } from "@cloudflare/workers-oauth-provider";
 export interface Env {
   DB: D1Database;
   OAUTH_KV: KVNamespace;
-  MEDIA: R2Bucket;
+  // Pictures and videos: R2 when it is switched on, otherwise KV. See src/store.ts.
+  MEDIA?: R2Bucket;
+  MEDIA_KV: KVNamespace;
   OAUTH_PROVIDER: OAuthHelpers;
   // Cloudflare's own AI, for the built-in writer. `npm run setup` adds it.
   AI?: Ai;

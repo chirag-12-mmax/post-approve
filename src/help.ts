@@ -1,6 +1,7 @@
 import { html } from "hono/html";
 import type { Env, NetworkId } from "./env";
 import { PLANS } from "./env";
+import { maxVideo } from "./store";
 import type { Network } from "./networks/types";
 
 // The guide for people who use this copy. Only networks that are switched on are shown.
@@ -45,7 +46,7 @@ ${nets.map((n) => html`<h3>${n.name}</h3><ul><li><b>You need:</b> ${BEFORE[n.id]
 <dt>Check first</dt><dd>The network gave no clear answer. Look at the account before you prepare the post again, so it does not appear twice.</dd>
 <dt>Posting takes long</dt><dd>Instagram, Threads and YouTube first process a video. That can take several minutes. You may close the page.</dd>
 <dt>My YouTube video is private</dt><dd>YouTube keeps uploads private until it has checked the app that sent them. You can change it in YouTube Studio if YouTube allows it.</dd>
-<dt>The file is not accepted</dt><dd>Pictures: JPEG, PNG, WebP or GIF, up to 8 MB. Videos: MP4 or MOV, up to 95 MB.</dd>
+<dt>The file is not accepted</dt><dd>Pictures: JPEG, PNG, WebP or GIF, up to 8 MB. Videos: MP4 or MOV, up to ${maxVideo(env) / 1048576} MB.</dd>
 <dt>The writer cannot be used now</dt><dd>The daily amount is used up, or the service is busy. Write the post yourself, use Claude or ChatGPT, or try tomorrow. The ${PLANS.free!.name} plan has ${PLANS.free!.writesPerDay} uses a day and ${PLANS.free!.postsPerMonth} posts a month.</dd></dl>
 
 <h2 id="safe">Is it safe?</h2>
