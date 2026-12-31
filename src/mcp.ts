@@ -7,6 +7,7 @@ import { UserError } from "./lib/util";
 import { importMedia } from "./media";
 import { NETWORKS } from "./networks";
 import { createPost, editTarget, getPost, listPosts, type FullPost } from "./posts";
+import { GENERAL, RULES } from "./writing";
 
 export const SCOPES = { "posts:read": "See your connected accounts, drafts and results", "posts:draft": "Create and change drafts. It cannot approve or publish them", offline_access: "Stay connected until you remove it" } as const;
 
@@ -17,10 +18,11 @@ const view = (env: Env, p: FullPost) => ({
 
 // There is deliberately no publish or approve tool. An AI can be fooled by text it reads; the person's own click cannot.
 function build(env: Env, user: User, scope: string[], client: string) {
-  const server = new McpServer({ name: "post-approve", title: env.APP_NAME, version: "0.1.0" }, {
+  const server = new McpServer({ name: "post-approve", title: env.APP_NAME, version: "0.3.0" }, {
     instructions: `${env.APP_NAME} drafts social posts for the user's own connected accounts.
-1. Call list_accounts. If none is connected, send the user to ${env.APP_URL}/dashboard.
-2. Write a separate text for each network and call create_post. Use only the accounts the user means; ask if several brands are connected.
+The user may give only a word or two. That is enough: write complete posts yourself. Ask a question only when a missing fact would make the post wrong.
+1. Call list_accounts. It gives the accounts, how to write for each one, and what the user said about the business. If none is connected, send the user to ${env.APP_URL}/dashboard.
+2. Write the posts and call create_post. ${GENERAL.replace(/\n/g, " ")} Use only the accounts the user means; ask if several brands are connected.
 3. If a draft has needs_fixing, fix it with update_draft.
 4. Give the user the approval_url. They review and publish each post there. You cannot publish, so never say a post is live unless get_post shows status "published".`,
   });
@@ -34,7 +36,7 @@ function build(env: Env, user: User, scope: string[], client: string) {
   const targetOf = (p: FullPost, accountId: string) => { const t = p.targets.find((x) => x.account_id === accountId); if (!t) throw new UserError("This post has no draft for that account.", 404); return t; };
 
   tool("list_accounts", "posts:read", { title: "List connected accounts", description: "Lists the social accounts the user has connected, with the ids and text limits needed for create_post.", inputSchema: {}, readOnly: true }, async () => ({
-    accounts: (await accountsOf(env, user.id)).map((a) => ({ account_id: a.id, network: a.network, name: a.name, status: a.status === "connected" ? "connected" : "must be connected again by the user", max_characters: NETWORKS[a.network].maxText, needs: { instagram: "a JPEG picture or a video", youtube: "a video and a title" }[a.network as string] })), manage_url: `${env.APP_URL}/dashboard`,
+    accounts: (await accountsOf(env, user.id)).map((a) => ({ account_id: a.id, network: a.network, name: a.name, status: a.status === "connected" ? "connected" : "must be connected again by the user", max_characters: NETWORKS[a.network].maxText, how_to_write: RULES[a.network].how, needs: { instagram: "a JPEG picture or a video", youtube: "a video and a title" }[a.network as string] })), about_the_business: user.about || "Not filled in. Use what the user tells you.", language: user.language || "The language the user writes in", always_use_hashtags: user.tags || undefined, manage_url: `${env.APP_URL}/dashboard`,
   }));
   tool("create_post", "posts:draft", { title: "Create drafts for approval", readOnly: false, description: "Creates one draft per account and returns approval_url. Nothing is published: the user must approve each draft on that page.", inputSchema: {
     title: z.string().min(1).max(200).describe("Short name for this post. Also the default YouTube title (100 characters at most)."),
@@ -57,6 +59,8 @@ function build(env: Env, user: User, scope: string[], client: string) {
   tool("list_posts", "posts:read", { title: "List recent posts", description: "Lists recent posts with how many are waiting, published or need attention.", inputSchema: { limit: z.number().int().min(1).max(50).default(10) }, readOnly: true }, async (a) => ({
     posts: (await listPosts(env, user.id, a.limit)).map((p) => ({ post_id: p.id, title: p.title, created: new Date(p.created_at).toISOString(), waiting_for_approval: p.drafts, sending: p.sending, published: p.published, need_attention: p.problems, approval_url: `${env.APP_URL}/posts/${p.id}` })),
   }));
+  // Shows up as a ready-made command in apps that support it.
+  server.registerPrompt("post", { title: "Post about…", description: "A few words become drafts for all connected accounts.", argsSchema: { about: z.string().describe("What the post is about") } as any }, (a: any) => ({ messages: [{ role: "user" as const, content: { type: "text" as const, text: `Prepare a post for all my connected accounts about: ${String(a.about)}` } }] }));
   return server;
 }
 

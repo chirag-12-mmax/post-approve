@@ -8,10 +8,12 @@ import { SCOPES } from "./mcp";
 import { saveMedia, serveMedia } from "./media";
 import { available } from "./networks";
 import { ApiError, call, query } from "./networks/types";
-import { approveTarget, createPost, editTarget, getPost, listPosts, rejectTarget, reopenTarget } from "./posts";
+import { approveTarget, checkQuota, cleanLink, createPost, editTarget, getPost, listPosts, rejectTarget, reopenTarget } from "./posts";
 import { advance } from "./publisher";
 import { checkCsrf, createState, endSession, readSession, safeNext, startSession, useState, type App } from "./session";
+import { help } from "./help";
 import * as v from "./views";
+import { write } from "./writing";
 
 export const web = new Hono<App>();
 const devLogin = (env: Env) => env.DEV_LOGIN === "1" && isLocal(env);
@@ -39,6 +41,7 @@ web.notFound((c) => c.html(v.page(c.env, { title: "Not found", body: v.message("
 // ---- Open pages ----
 web.get("/", async (c) => { const s = await readSession(c); return s ? c.redirect("/dashboard") : c.html(v.page(c.env, { title: "Social posts with your approval", body: v.landing(c.env, available(c.env)) })); });
 web.get("/privacy", (c) => c.html(v.page(c.env, { title: "Privacy", body: v.privacy(c.env) })));
+web.get("/help", async (c) => { const s = await readSession(c); return c.html(v.page(c.env, { title: "Help", user: s?.user, csrf: s?.csrf, body: help(c.env, available(c.env)) })); });
 web.get("/terms", (c) => c.html(v.page(c.env, { title: "Terms", body: v.terms(c.env) })));
 web.get("/data-deletion", (c) => c.html(v.page(c.env, { title: "Data deleted", body: v.message("Your data was deleted", `The connected account and its access token were removed. Confirmation code: ${(c.req.query("code") ?? "").slice(0, 40)}`, "/") })));
 web.get("/m/:key", (c) => serveMedia(c.env, c.req.param("key"), c.req.raw));
@@ -80,6 +83,8 @@ web.post("/login/dev", async (c) => {
   return c.redirect(safeNext(String(f.next ?? "")));
 });
 async function userFor(env: Env, sub: string, email: string, name: string) {
+  const allowed = env.WHO_CAN_JOIN.toLowerCase().split(",").map((s) => s.trim());
+  if (!allowed.includes("everyone") && !allowed.includes(email.toLowerCase())) throw new UserError(`This app is private. ${email} is not on its list.`, 403);
   return (await env.DB.prepare("INSERT INTO users(id,google_sub,email,name,created_at) VALUES(?,?,?,?,?) ON CONFLICT(google_sub) DO UPDATE SET email=excluded.email,name=excluded.name RETURNING id").bind(id(), sub, email.slice(0, 254), name.slice(0, 100), now()).first<{ id: string }>())!.id;
 }
 
@@ -109,10 +114,19 @@ web.post("/accounts/:id/disconnect", async (c) => {
 });
 
 web.get("/posts", async (c) => show(c, "Posts", v.postsPage({ list: await listPosts(c.env, c.get("user").id), csrf: c.get("csrf") })));
-web.get("/posts/new", async (c) => show(c, "New post", v.newPost({ accounts: (await accountsOf(c.env, c.get("user").id)).filter((a) => a.status === "connected"), csrf: c.get("csrf") })));
+web.get("/posts/new", async (c) => show(c, "New post", v.newPost({ writer: !!c.env.AI, about: !!c.get("user").about, accounts: (await accountsOf(c.env, c.get("user").id)).filter((a) => a.status === "connected"), csrf: c.get("csrf") })));
 web.post("/posts/new", async (c) => {
   const f = await form(c), accounts = ([] as string[]).concat(f.account ?? []);
   const p = await createPost(c.env, c.get("user"), { title: one(f.title), link: one(f.link) || undefined, via: "You", drafts: accounts.map((accountId) => ({ accountId, text: one(f.text) })) });
+  return c.redirect(`/posts/${p.id}`, 303);
+});
+// A few words in, a finished draft for every chosen account out.
+web.post("/posts/write", async (c) => {
+  const f = await form(c), user = c.get("user"), chosen = ([] as unknown[]).concat(f.account ?? []).map(String), link = cleanLink(one(f.link) || undefined);
+  const accounts = (await accountsOf(c.env, user.id)).filter((a) => a.status === "connected" && chosen.includes(a.id));
+  await checkQuota(c.env, user);
+  const w = await write(c.env, user, { topic: one(f.topic), link, networks: accounts.map((a) => a.network) });
+  const p = await createPost(c.env, user, { title: w.title, link, via: "Built-in writer", drafts: accounts.map((a) => ({ accountId: a.id, text: w.texts[a.network]!, title: a.network === "youtube" ? w.videoTitle : undefined })) });
   return c.redirect(`/posts/${p.id}`, 303);
 });
 web.get("/posts/:id", async (c) => {
@@ -146,7 +160,12 @@ web.put("/posts/:id/:target/media", async (c) => {
 // ---- Settings ----
 web.get("/settings", async (c) => {
   const grants = await c.env.OAUTH_PROVIDER.listUserGrants(c.get("user").id);
-  return show(c, "Settings", v.settings({ user: c.get("user"), csrf: c.get("csrf"), apps: grants.items.map((g) => ({ id: g.id, name: String((g.metadata as any)?.client ?? "AI app"), at: g.createdAt * 1000, scope: g.scope })) }));
+  return show(c, "Settings", v.settings({ saved: !!c.req.query("saved"), user: c.get("user"), csrf: c.get("csrf"), apps: grants.items.map((g) => ({ id: g.id, name: String((g.metadata as any)?.client ?? "AI app"), at: g.createdAt * 1000, scope: g.scope })) }));
+});
+web.post("/settings/about", async (c) => {
+  const f = await form(c), tags = [...new Set(one(f.tags).split(/[\s,#]+/).filter(Boolean).map((t) => "#" + t))].slice(0, 5).join(" ");
+  await c.env.DB.prepare("UPDATE users SET about=?,language=?,tags=? WHERE id=?").bind(one(f.about).trim().slice(0, 1500), one(f.language).replace(/\s+/g, " ").trim().slice(0, 60), tags.slice(0, 200), c.get("user").id).run();
+  return c.redirect("/settings?saved=1", 303);
 });
 web.post("/apps/revoke", async (c) => { const f = await form(c); await c.env.OAUTH_PROVIDER.revokeGrant(one(f.grant), c.get("user").id); await audit(c.env, c.get("user").id, "app.revoke"); return c.redirect("/settings", 303); });
 web.post("/logout", async (c) => { await form(c); await endSession(c); return c.redirect("/", 303); });

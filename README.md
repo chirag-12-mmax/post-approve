@@ -1,39 +1,78 @@
 # PostApprove
 
-A SaaS where people connect their social accounts once, let Claude or ChatGPT draft posts, and approve each one before it goes out.
+Give a few words. Get a separate post for Facebook, Instagram, Threads, YouTube and LinkedIn. Approve each one, and only then it goes out.
 
 ```
-Claude / ChatGPT ──MCP + OAuth──▶ drafts only ──▶ approval page (a person clicks) ──▶ Facebook · Instagram · Threads · YouTube · LinkedIn
+"new cotton sarees" ─▶ a draft for each account ─▶ you press Approve ─▶ Facebook · Instagram · Threads · YouTube · LinkedIn
+ (website, Claude or ChatGPT)
 ```
 
-| Part | How it works |
-| --- | --- |
-| Sign-in | Google. Each customer sees only their own data. |
-| Connecting accounts | Each network's official OAuth page. Passwords are never seen. Tokens are AES-256-GCM encrypted. |
-| AI connector | `https://YOUR-APP/mcp`, remote MCP with OAuth 2.1 and PKCE. Works as a custom connector in Claude and ChatGPT. |
-| Approval | Only on the signed-in website. The connector has no approve or publish tool. |
-| Posting | Now or at a set time. A post is never sent twice by itself; an unclear answer waits for a person. |
-| Limits | Plans in `src/env.ts`. There is no payment system yet: a plan is changed in the database. |
+## Put your own copy online
 
-Runs on Cloudflare Workers with D1, R2 and KV.
-
-**Start here:** [docs/SETUP.md](docs/SETUP.md) · **Before customers join:** [docs/APP-REVIEW.md](docs/APP-REVIEW.md)
-
-## Local
+You need [Node.js 22 or newer](https://nodejs.org), Git and a free [Cloudflare](https://dash.cloudflare.com/sign-up) account with R2 switched on.
 
 ```sh
+git clone https://github.com/chirag-12-mmax/post-approve.git
+cd post-approve
 npm install
-cp .dev.vars.example .dev.vars   # add TOKEN_KEY: openssl rand -base64 32
-npm run dev                      # http://localhost:8787, "Sign in for local testing"
-npm test                         # fake networks; never touches a real account
+npm run setup
 ```
 
-## Code
+`setup` asks a few questions, then creates the database and storage, puts the app online and gives you its address. No code to edit. If it stops, fix what it says and run it again; it continues.
 
-- `src/networks/` one file per network: sign-in, token renewal, posting
-- `src/publisher.ts` sending, retries and recovery
-- `src/posts.ts` drafts and `approveTarget`, the only door to publishing
-- `src/mcp.ts` tools for AI apps
-- `src/web.ts`, `src/views.ts` website
+| Command | What it does |
+| --- | --- |
+| `npm run setup` | First time, or to change your name, address, email or who may sign in |
+| `npm run connect` | Adds Google, Facebook, Instagram, Threads or LinkedIn and shows the exact addresses to copy |
+| `npm run doctor` | Shows what is ready and what is missing |
+| `npm run update` | Gets the newest version, tests it and puts it online. Your settings and data stay |
+| `npm run deploy` | Puts your own code changes online |
+| `npm run plan -- customer@example.com pro` | Changes a customer's plan |
 
-To add a network, write one `Network` object in `src/networks/`, list it in `src/networks/index.ts` and `NetworkId`, and add its name to `NETWORKS` in `wrangler.jsonc`.
+## Guides
+
+| Guide | For whom |
+| --- | --- |
+| [docs/SETUP.md](docs/SETUP.md) | You: every step, every outside account, costs and problems |
+| `YOUR-ADDRESS/help` | The people who use your copy: connecting, posting, Claude and ChatGPT |
+| [docs/APP-REVIEW.md](docs/APP-REVIEW.md) | You, before other people connect their accounts |
+
+## Use it
+
+1. Sign in and connect your accounts.
+2. Settings → write once what your business does, the language and your hashtags.
+3. **New post** → a few words → **Write my posts**. Or say it to Claude or ChatGPT after adding `https://YOUR-ADDRESS/mcp` as a connector.
+4. Check each text, add a picture or make one from words, then approve now or for later.
+
+## Where your things are
+
+| What | Where | Touched by an update? |
+| --- | --- | --- |
+| Your answers and ids | `my-app.json` on your computer, not in Git. Keep a copy | No |
+| Ids and secrets of Google, Meta, LinkedIn | Cloudflare, encrypted | No |
+| Accounts, drafts, pictures | Your Cloudflare database and storage | Only new columns or tables are added |
+
+## Change it
+
+| To change | Edit |
+| --- | --- |
+| How posts are written for each network | `src/writing.ts` |
+| Plan limits | `src/env.ts` |
+| Pages and texts | `src/views.ts`, `public/app.css`, `public/logo.svg` |
+| The AI model of the built-in writer | `"vars": { "AI_MODEL": "…" }` in `my-app.json` |
+| Add a network | one file in `src/networks/`, then list it in `src/networks/index.ts` |
+
+Then `npm run deploy`. Commit your changes, so `npm run update` can combine them with new versions.
+
+## Try it on your computer
+
+`npm install && npm run dev` → http://localhost:8787 → "Sign in for local testing". The built-in writer works only online. `npm test` uses stand-ins and never touches a real account.
+
+## How it is kept safe
+
+- The AI can only write drafts. Approving is possible only on the signed-in website, for exactly the text on the screen.
+- Accounts are connected on each network's own page. Passwords are never seen; tokens are AES-256-GCM encrypted.
+- A post is never sent twice by itself. When a network gives no clear answer, it waits for a person.
+- Each user sees only their own data.
+
+Not included: payments, LinkedIn company pages, making videos.

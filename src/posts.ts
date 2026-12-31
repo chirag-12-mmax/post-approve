@@ -8,16 +8,20 @@ const TEXT_MAX = 10_000;
 export type FullTarget = Target & { media: Media | null; account: Account | null; problem: string };
 export type FullPost = Post & { targets: FullTarget[] };
 
-function cleanLink(raw: string | undefined) {
+export function cleanLink(raw: string | undefined) {
   if (!raw) return "";
   try { const u = new URL(raw); if (["https:", "http:"].includes(u.protocol) && !u.username) return u.href; } catch { /* below */ }
   throw new UserError("The link is not a valid web address.");
 }
 
-export async function createPost(env: Env, user: User, v: { title: string; link?: string; mediaId?: string | null; via: string; drafts: { accountId: string; text: string; title?: string }[] }): Promise<FullPost> {
+// Throws when this month's posts are used up.
+export async function checkQuota(env: Env, user: User) {
   const month = new Date(); month.setUTCDate(1); month.setUTCHours(0, 0, 0, 0);
   const plan = planOf(user), used = (await env.DB.prepare("SELECT COUNT(*) n FROM posts WHERE user_id=? AND created_at>=?").bind(user.id, month.getTime()).first<{ n: number }>())!.n;
   if (used >= plan.postsPerMonth) throw new UserError(`Your plan allows ${plan.postsPerMonth} posts a month, and they are used up.`, 429);
+}
+export async function createPost(env: Env, user: User, v: { title: string; link?: string; mediaId?: string | null; via: string; drafts: { accountId: string; text: string; title?: string }[] }): Promise<FullPost> {
+  await checkQuota(env, user);
   if (!v.drafts.length) throw new UserError("Choose at least one account.");
   const mine = await accountsOf(env, user.id), post: Post = { id: id(), user_id: user.id, title: v.title.trim().slice(0, 200) || "Untitled post", link: cleanLink(v.link), created_via: v.via.slice(0, 100), created_at: now() };
   if (v.mediaId && !(await env.DB.prepare("SELECT 1 FROM media WHERE id=? AND user_id=?").bind(v.mediaId, user.id).first())) throw new UserError("The picture or video was not found.", 404);

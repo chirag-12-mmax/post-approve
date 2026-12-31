@@ -1,26 +1,32 @@
 import { ApiError, call, inSeconds, query, withLink, type Network } from "./types";
 
-// Instagram professional (Business or Creator) accounts, through Instagram Login. No Facebook Page needed.
-const G = "https://graph.instagram.com";
+// Instagram professional (Business or Creator) accounts, through Meta's Unified Login. No Facebook Page needed.
+// Meta apps made since late 2026 cannot use the older "Instagram Login" with its own id and secret.
+// INSTAGRAM_CLIENT_ID and _SECRET are the Meta app's id and secret; INSTAGRAM_CONFIG_ID names the login configuration made there.
+const G = "https://graph.facebook.com";
 export const instagram: Network = {
   id: "instagram", name: "Instagram", accountWord: "professional account", maxText: 2200,
-  credentials: (e) => ({ id: e.INSTAGRAM_CLIENT_ID, secret: e.INSTAGRAM_CLIENT_SECRET }),
-  authorizeUrl: (e, a) => query("https://www.instagram.com/oauth/authorize", {
-    client_id: e.INSTAGRAM_CLIENT_ID!, redirect_uri: a.redirect, state: a.state, response_type: "code", scope: "instagram_business_basic,instagram_business_content_publish",
+  credentials: (e) => ({ id: e.INSTAGRAM_CONFIG_ID && e.INSTAGRAM_CLIENT_ID, secret: e.INSTAGRAM_CLIENT_SECRET }),
+  // The permissions are part of the configuration, so no scope is sent.
+  authorizeUrl: (e, a) => query("https://www.facebook.com/dialog/oauth", {
+    client_id: e.INSTAGRAM_CLIENT_ID!, config_id: e.INSTAGRAM_CONFIG_ID!, redirect_uri: a.redirect, state: a.state, response_type: "code", prompt: "login",
   }),
   async connect(e, a) {
-    const r = (await call("Instagram", "https://api.instagram.com/oauth/access_token", { method: "POST", form: { client_id: e.INSTAGRAM_CLIENT_ID!, client_secret: e.INSTAGRAM_CLIENT_SECRET!, grant_type: "authorization_code", redirect_uri: a.redirect, code: a.code } })).data;
-    const short = r.data?.[0] ?? r;
-    const long = (await call("Instagram", query(`${G}/access_token`, { grant_type: "ig_exchange_token", client_secret: e.INSTAGRAM_CLIENT_SECRET!, access_token: short.access_token }))).data;
-    const me = (await call("Instagram", `${G}/${e.META_VERSION}/me?fields=user_id,username`, { headers: { authorization: `Bearer ${long.access_token}` } })).data;
-    return [{ remoteId: String(me.user_id), ownerId: String(short.user_id ?? me.user_id), name: `@${me.username}`, token: long.access_token, expiresAt: inSeconds(long.expires_in) }];
+    const g = `${G}/${e.META_VERSION}`, app = { client_id: e.INSTAGRAM_CLIENT_ID!, client_secret: e.INSTAGRAM_CLIENT_SECRET!, code: a.code };
+    // Meta's guide leaves redirect_uri out here, while its general login rules ask for it. Try both.
+    const t = (await call("Instagram", query(`${g}/oauth/access_token`, { ...app, redirect_uri: a.redirect })).catch((x) => { if (x instanceof ApiError && x.kind === "rejected") return call("Instagram", query(`${g}/oauth/access_token`, app)); throw x; })).data;
+    const auth = { headers: { authorization: `Bearer ${t.access_token}` } };
+    // One token covers every account the person ticked.
+    const [me, list] = await Promise.all([call("Instagram", `${g}/me?fields=id`, auth), call("Instagram", `${g}/me/assigned_instagram_accounts?fields=id,username&limit=100`, auth)]);
+    return ((list.data.data ?? []) as any[]).map((x) => ({ remoteId: String(x.id), ownerId: String(me.data.id), name: `@${x.username ?? x.id}`, token: t.access_token, expiresAt: inSeconds(t.expires_in) }));
   },
   refreshBefore: 15 * 86400_000,
-  async refresh(_e, t) {
-    const r = (await call("Instagram", query(`${G}/refresh_access_token`, { grant_type: "ig_refresh_token", access_token: t.token }))).data;
+  // Needed only when the configuration makes tokens that expire.
+  async refresh(e, t) {
+    const r = (await call("Instagram", query(`${G}/${e.META_VERSION}/oauth/access_token`, { grant_type: "fb_exchange_token", client_id: e.INSTAGRAM_CLIENT_ID!, client_secret: e.INSTAGRAM_CLIENT_SECRET!, set_token_expires_in_60_days: "true", fb_exchange_token: t.token }))).data;
     return { token: r.access_token, expiresAt: inSeconds(r.expires_in) };
   },
-  problem: (d) => !d.media ? "Instagram needs a picture or a video." : d.media.kind === "image" && d.media.mime !== "image/jpeg" ? "Instagram accepts only JPEG pictures." : "",
+  problem: (d) => !d.media ? "Instagram needs a picture or a video." : d.media.kind === "image" && d.media.mime !== "image/jpeg" ? "Instagram accepts only JPEG pictures." : (d.text.match(/#[\p{L}\p{M}\p{N}_]+/gu)?.length ?? 0) > 5 ? "Instagram allows 5 hashtags. Remove some." : "",
   async publish(j) {
     const base = `${G}/${j.env.META_VERSION}`, headers = { authorization: `Bearer ${j.token}` };
     if (!j.step.container) {

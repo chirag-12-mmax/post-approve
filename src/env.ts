@@ -5,6 +5,11 @@ export interface Env {
   OAUTH_KV: KVNamespace;
   MEDIA: R2Bucket;
   OAUTH_PROVIDER: OAuthHelpers;
+  // Cloudflare's own AI, for the built-in writer. `npm run setup` adds it.
+  AI?: Ai;
+  AI_MODEL: string;
+  // "everyone", or the email addresses that may sign in, separated by commas.
+  WHO_CAN_JOIN: string;
   APP_URL: string;
   APP_NAME: string;
   OPERATOR: string;
@@ -15,13 +20,13 @@ export interface Env {
   TOKEN_KEY: string;
   GOOGLE_CLIENT_ID?: string; GOOGLE_CLIENT_SECRET?: string;
   FACEBOOK_CLIENT_ID?: string; FACEBOOK_CLIENT_SECRET?: string;
-  INSTAGRAM_CLIENT_ID?: string; INSTAGRAM_CLIENT_SECRET?: string;
+  INSTAGRAM_CLIENT_ID?: string; INSTAGRAM_CLIENT_SECRET?: string; INSTAGRAM_CONFIG_ID?: string;
   THREADS_CLIENT_ID?: string; THREADS_CLIENT_SECRET?: string;
   LINKEDIN_CLIENT_ID?: string; LINKEDIN_CLIENT_SECRET?: string;
   DEV_LOGIN?: string;
 }
 
-export interface User { id: string; google_sub: string; email: string; name: string; plan: string; created_at: number }
+export interface User { id: string; google_sub: string; email: string; name: string; plan: string; created_at: number; about: string; language: string; tags: string }
 export interface Account {
   id: string; user_id: string; network: NetworkId; remote_id: string; owner_id: string; name: string;
   token: string; refresh_token: string | null; token_expires_at: number | null; status: "connected" | "reconnect"; created_at: number;
@@ -37,8 +42,8 @@ export interface Target {
 export type NetworkId = "facebook" | "instagram" | "threads" | "youtube" | "linkedin";
 
 // Change these numbers to match what you sell. Moving a user: UPDATE users SET plan='pro' WHERE email=...
-export const PLANS: Record<string, { name: string; accounts: number; postsPerMonth: number }> = {
-  free: { name: "Free", accounts: 5, postsPerMonth: 30 },
-  pro: { name: "Pro", accounts: 50, postsPerMonth: 1000 },
+export const PLANS: Record<string, { name: string; accounts: number; postsPerMonth: number; writesPerDay: number }> = {
+  free: { name: "Free", accounts: 5, postsPerMonth: 30, writesPerDay: 10 },
+  pro: { name: "Pro", accounts: 50, postsPerMonth: 1000, writesPerDay: 100 },
 };
 export const planOf = (u: User) => PLANS[u.plan] ?? PLANS.free!;

@@ -4,3 +4,6 @@ node_modules/
 .env
 .DS_Store
 coverage/
+# Your own settings. They never go into Git, so an update cannot change them.
+my-app.json
+wrangler.app.jsonc

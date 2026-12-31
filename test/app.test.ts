@@ -1,4 +1,5 @@
 import { beforeEach, afterEach, expect, test, vi } from "vitest";
+import { fit, countTags } from "../src/writing";
 import { AiApp, APP, CLAUDE, cron, env, fakeInternet, hit, JPG, json, migrate, net, Person, PNG } from "./helpers";
 
 const ALL = ["facebook", "instagram", "threads", "youtube", "linkedin"];
@@ -125,7 +126,7 @@ test("media: private addresses, wrong files and uploads", async () => {
 
 test("tokens are encrypted, bound to their account and renewed", async () => {
   const { p, ai } = await ready(["instagram", "facebook"]), rows = (await env.DB.prepare("SELECT * FROM accounts").all<any>()).results; expect(JSON.stringify(rows)).not.toMatch(/ig-l|fb-page/);
-  await env.DB.prepare("UPDATE accounts SET token_expires_at=? WHERE network='instagram'").bind(Date.now() + 5 * 86400_000).run(); await cron(Date.UTC(2027, 0, 1, 3, 7)); expect(net.sent.some((s) => s.url.includes("refresh_access_token") && s.url.includes("ig-l"))).toBe(true);
+  await env.DB.prepare("UPDATE accounts SET token_expires_at=? WHERE network='instagram'").bind(Date.now() + 5 * 86400_000).run(); await cron(Date.UTC(2027, 0, 1, 3, 7)); expect(net.sent.some((s) => s.url.includes("set_token_expires_in_60_days=true") && s.url.includes("ig-l"))).toBe(true);
   expect((await env.DB.prepare("SELECT token_expires_at t FROM accounts WHERE network='instagram'").first<any>()).t).toBeGreaterThan(Date.now() + 50 * 86400_000);
   await env.DB.prepare("UPDATE accounts SET token=(SELECT token FROM accounts WHERE network='instagram') WHERE network='facebook'").run(); const post = await draft(ai, {}, ["facebook"]); await p.approve((await p.targets(post.post_id))[0]); expect(publishing()).toHaveLength(0);
 });
@@ -138,4 +139,58 @@ test("plan limits, Meta data deletion and account deletion", async () => {
   expect(await (await del(await sign({ user_id: "fbu1" }, "FACEBOOK-secret"))).json()).toHaveProperty("confirmation_code"); expect((await ai.tool("list_accounts")).accounts.map((a: any) => a.network)).toEqual(["threads"]);
   await draft(ai, { media_url: "https://cdn.example.com/a.jpg" }); expect((await p.post("/settings/delete", { email: "nope@example.com" })).status).toBe(400); expect((await p.post("/settings/delete", { email: "asha@example.com" })).status).toBe(200);
   for (const t of ["users", "accounts", "posts", "targets", "media", "sessions"]) expect(await env.DB.prepare(`SELECT COUNT(*) n FROM ${t}`).first()).toEqual({ n: 0 }); expect((await env.MEDIA.list()).objects).toHaveLength(0); expect((await ai.rpc("tools/list")).status).toBe(401);
+});
+
+// ---- The built-in writer ----
+const TEXTS = { facebook: "Soft cotton for hot days.", instagram: "Cotton that breathes.\n\n#a #b #c #d #e #f #g", threads: "Cotton or silk in summer? #cotton #saree", youtube: "See the new sarees." };
+const fakeAi = (...answers: unknown[]) => { const asked: any[] = []; env.AI = { run: async (model: string, input: any) => { asked.push({ model, input }); const a = answers[Math.min(asked.length, answers.length) - 1]; if (a instanceof Error) throw a; return a; } } as any; return asked; };
+const chat = (o: unknown) => ({ choices: [{ message: { content: "```json\n" + JSON.stringify(o) + "\n```" } }] });
+const ids = async () => (await env.DB.prepare("SELECT id FROM accounts ORDER BY network").all<any>()).results.map((a) => a.id);
+const topic = async (p: Person, words: string, more: [string, string][] = []) => p.go("/posts/write", { method: "POST", body: new URLSearchParams([["csrf", await p.csrf()], ["topic", words], ...(await ids()).map((i) => ["account", i] as [string, string]), ...more]) });
+afterEach(() => { delete env.AI; env.WHO_CAN_JOIN = "everyone"; });
+
+test("a few words become one draft per account, within each network's limits, and nothing is sent", async () => {
+  const { p } = await ready(["facebook", "instagram", "threads", "youtube"]), asked = fakeAi(chat({ title: "New cotton sarees", video_title: "Cotton sarees for summer", posts: TEXTS }));
+  await p.post("/settings/about", { about: "Handmade sarees in Rajkot </textarea><script>", language: "Gujarati", tags: "asha, #asha rajkot" });
+  expect(await (await p.go("/settings")).text()).not.toContain("</textarea><script>");
+  expect(await (await p.go("/posts/new")).text()).toContain("What is the post about?");
+  const r = await topic(p, "cotton sarees", [["link", "https://asha.example/new"]]); expect(r.status).toBe(303);
+  const t = await p.targets(r.headers.get("location")!.split("/").pop()!); expect(t.map((x: any) => [x.network, x.status])).toEqual([["facebook", "draft"], ["instagram", "draft"], ["threads", "draft"], ["youtube", "draft"]]);
+  expect(countTags(t[1].text)).toBe(5); expect(countTags(t[2].text)).toBe(1); expect(t[3].title).toBe("Cotton sarees for summer");
+  const said = asked[0].input.messages.map((m: any) => m.content).join("\n"); for (const w of ["cotton sarees", "Handmade sarees in Rajkot", "Language: Gujarati", "#asha #rajkot", "Never invent prices"]) expect(said).toContain(w); expect(said).not.toContain("asha@example.com"); expect(said).not.toContain("- linkedin");
+  await cron(); expect(publishing()).toHaveLength(0);
+});
+test("the writer tries again once, explains a failure, saves no half post and has a daily limit", async () => {
+  const { p } = await ready(["facebook"]), ok = chat({ title: "Hi", posts: { facebook: "Hello" } }), count = async () => (await env.DB.prepare("SELECT COUNT(*) n FROM posts").first<any>()).n;
+  let asked = fakeAi(new Error("unknown setting"), ok); expect((await topic(p, "hello")).status).toBe(303); expect(asked).toHaveLength(2); expect(asked[1].input.response_format).toBeUndefined();
+  fakeAi({ response: "Sorry, I cannot" }); const bad = await topic(p, "hello"); expect(bad.status).toBe(502); expect(await bad.text()).toContain("could not finish"); expect(await count()).toBe(1);
+  fakeAi(ok); for (let i = 0; i < 8; i++) expect((await topic(p, "again")).status).toBe(303); expect((await topic(p, "one more")).status).toBe(429); expect(await count()).toBe(9);
+  const q = new Person(); await q.signIn("g2", "ravi@example.com"); expect((await topic(q, "not my accounts")).status).toBe(400); expect(await count()).toBe(9);
+  delete env.AI; expect(await (await p.go("/posts/new")).text()).not.toContain("What is the post about?");
+});
+test("long texts are cut at a sentence; hashtags in Gujarati and Hindi count", () => {
+  expect(fit("One two. ".repeat(100), "threads", 30).length).toBeLessThanOrEqual(468); expect(fit("One two. ".repeat(100), "threads", 30)).toMatch(/two\.$/); expect(countTags("#સાડી #साड़ी #saree")).toBe(3);
+});
+test("a private copy lets in only the people on its list", async () => {
+  env.WHO_CAN_JOIN = "asha@example.com, meera@example.com"; expect((await new Person().signIn()).status).toBe(302);
+  const r = await new Person().signIn("g9", "stranger@example.com"); expect(r.status).toBe(403); expect(await env.DB.prepare("SELECT COUNT(*) n FROM users").first()).toEqual({ n: 1 });
+});
+test("Claude and ChatGPT get the business details, the writing rules and a ready-made command", async () => {
+  const { p, ai } = await ready(["instagram"]); await p.post("/settings/about", { about: "Sarees in Rajkot", language: "Hindi", tags: "" });
+  const l = await ai.tool("list_accounts"); expect(l).toMatchObject({ about_the_business: "Sarees in Rajkot", language: "Hindi" }); expect(l.accounts[0].how_to_write).toContain("never more than 5");
+  expect((await ai.rpc("prompts/get", { name: "post", arguments: { about: "Diwali" } })).body.result.messages[0].content.text).toContain("Diwali");
+  const d = await ai.tool("create_post", { title: "x", media_url: "https://cdn.example.com/a.jpg", posts: [{ account_id: l.accounts[0].account_id, text: "#1a #2b #3c #4d #5e #6f" }] }); expect(d.posts[0].needs_fixing).toMatch(/5 hashtags/);
+});
+
+test("Instagram: the login configuration is used, every ticked account is saved, and Meta's shorter code exchange works too", async () => {
+  const p = new Person(); await p.signIn(); const to = new URL((await p.go("/connect/instagram")).headers.get("location")!);
+  expect(to.hostname).toBe("www.facebook.com"); expect(to.searchParams.get("config_id")).toBe("ig-config"); expect(to.searchParams.has("scope")).toBe(false);
+  net.override["assigned_instagram_accounts"] = () => json({ data: [{ id: "ig1", username: "asha" }, { id: "ig2", username: "asha.home" }] });
+  net.override["oauth/access_token"] = (s) => (s.url.includes("redirect_uri") ? json({ error: { message: "bad redirect", code: 100 } }, 400) : json({ access_token: "ig-l" }));
+  expect((await p.connect("instagram")).headers.get("location")).toContain("notice=connected");
+  expect((await env.DB.prepare("SELECT name, token_expires_at t FROM accounts ORDER BY name").all()).results).toEqual([{ name: "@asha", t: null }, { name: "@asha.home", t: null }]);
+  const id = env.INSTAGRAM_CONFIG_ID; delete env.INSTAGRAM_CONFIG_ID; expect((await p.go("/connect/instagram")).status).toBe(404); env.INSTAGRAM_CONFIG_ID = id;
+});
+test("the help page is open to everyone and shows this copy's own address", async () => {
+  const h = await (await hit("/help")).text(); for (const w of [`${APP}/mcp`, "Instagram", "professional", "Post it later"]) expect(h).toContain(w);
 });

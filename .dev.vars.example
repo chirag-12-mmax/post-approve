@@ -5,11 +5,12 @@ TOKEN_KEY=""
 # Google: used for sign-in and for YouTube
 GOOGLE_CLIENT_ID=""
 GOOGLE_CLIENT_SECRET=""
-# Meta: Facebook Pages. Instagram and Threads have their own id and secret in the same Meta app.
+# Meta. Facebook and Instagram use the Meta app's id and secret; Instagram also needs a login configuration. Threads has its own id and secret.
 FACEBOOK_CLIENT_ID=""
 FACEBOOK_CLIENT_SECRET=""
 INSTAGRAM_CLIENT_ID=""
 INSTAGRAM_CLIENT_SECRET=""
+INSTAGRAM_CONFIG_ID=""
 THREADS_CLIENT_ID=""
 THREADS_CLIENT_SECRET=""
 LINKEDIN_CLIENT_ID=""

@@ -10,18 +10,23 @@
   // Advances posts that need more than one step, sends scheduled posts, and renews tokens.
   "triggers": { "crons": ["* * * * *"] },
   "vars": {
-    // CHANGE THIS before the first deploy. The public address of this app, without a slash at the end. Every OAuth callback uses it.
+    // These are only examples. `npm run setup` asks for your own values and keeps them in my-app.json, so an update never touches them.
+    // The public address of this app, without a slash at the end. Every OAuth callback uses it.
     "APP_URL": "https://app.example.com",
     "APP_NAME": "PostApprove",
     // Shown on the privacy page: the legal name and place of the person or company that runs this app.
-    "OPERATOR": "the owner of PostApprove",
-    "SUPPORT_EMAIL": "chirag.shyani17@gmail.com",
+    "OPERATOR": "the owner of this app",
+    "SUPPORT_EMAIL": "you@example.com",
     // Turn a network on only after its app is set up (docs/SETUP.md).
     "NETWORKS": "facebook,instagram,threads,youtube,linkedin",
-    "META_VERSION": "v25.0",
+    // "everyone", or the emails that may sign in, separated by commas.
+    "WHO_CAN_JOIN": "everyone",
+    // Any text model from developers.cloudflare.com/workers-ai/models
+    "AI_MODEL": "@cf/google/gemma-4-26b-a4b-it",
+    "META_VERSION": "v26.0",
     "LINKEDIN_VERSION": "202611"
   },
-  // No ids: Wrangler creates these on the first deploy and writes the ids here.
+  // `npm run setup` creates these in your Cloudflare account.
   "d1_databases": [{ "binding": "DB", "database_name": "post-approve", "migrations_dir": "migrations" }],
   "kv_namespaces": [{ "binding": "OAUTH_KV" }],
   "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "post-approve-media" }]
